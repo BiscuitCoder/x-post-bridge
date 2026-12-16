@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "X → 小红书 / B站",
+  "version": "0.2.0",
+  "minimum_chrome_version": "116",
+  "description": "将选中的 X 推文整理为小红书笔记或 B 站转载视频，预览后投稿。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA44kkqCDBoYdjmYn7UXS7+hq/JQfICeG1ea16zkOtIsmrgUTOe+VeImj5MFvlvLAytAC7jG2XTCzogywKse//YNiqCRkSmT1usPPD1He7Zh417PPCwhLDeGkuLdAjElAGBgKbiILWLSKvaa+5yMmEH9Z+gq599bkHxSWoKnGWs5b7ca0i44AZfl/+wtkY/FYwsVYx0UnlQpWYE0DhEHGubAsZy1fqOmlvJeZ8lQWY2RAUZU0sOMlxEQQue/6gHMxMkfTPiJtQXt/kNc8T1v2eURKRxFNqDevBUkl5EIwR71Zn7wIYRjwcLt+1PBLmKtxu4HSL0j2TQO/oijrtPPPnqwIDAQAB",
+  "permissions": ["sidePanel", "storage", "nativeMessaging"],
+  "host_permissions": [
+    "https://pbs.twimg.com/*",
+    "https://api.deepseek.com/*",
+    "https://api.minimax.cn/*"
+  ],
+  "optional_host_permissions": ["https://*/*"],
+  "action": {
+    "default_title": "用当前推文写笔记",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "index.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://x.com/*", "https://twitter.com/*"],
+      "js": ["twitter.js"]
+    },
+    {
+      "matches": [
+        "https://creator.xiaohongshu.com/*",
+        "https://member.bilibili.com/platform/upload/video/*"
+      ],
+      "js": ["creator.js"]
+    }
+  ],
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["icons/48.png"],
+      "matches": ["https://x.com/*", "https://twitter.com/*"]
+    }
+  ]
+}

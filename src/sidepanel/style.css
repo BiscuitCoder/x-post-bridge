@@ -1,0 +1,54 @@
+@import "tailwindcss";
+@layer base {
+  body {
+    @apply bg-white text-zinc-900 text-sm antialiased;
+  }
+  header,
+  footer {
+    @apply sticky z-10 flex items-center justify-between bg-white px-5 py-4 border-zinc-100;
+  }
+  header {
+    @apply top-0 border-b;
+  }
+  footer {
+    @apply bottom-0 border-t flex-col gap-2;
+  }
+  main {
+    @apply p-5;
+  }
+  h2,
+  summary {
+    @apply font-semibold text-base;
+  }
+  details {
+    @apply rounded-xl bg-zinc-50 p-3;
+  }
+  summary,
+  button {
+    @apply cursor-pointer;
+  }
+  p {
+    @apply text-xs leading-5 text-zinc-500 break-words;
+  }
+  label {
+    @apply block font-medium;
+  }
+  input:not([type="checkbox"]),
+  textarea,
+  select {
+    @apply block w-full min-w-0 rounded-xl border border-zinc-200 bg-white p-3 mt-1.5 text-sm font-normal outline-none focus:border-rose-400 disabled:bg-zinc-50;
+  }
+  textarea {
+    @apply resize-y leading-relaxed;
+  }
+  button {
+    @apply text-rose-600 whitespace-nowrap font-medium hover:text-rose-800 disabled:opacity-45 disabled:cursor-not-allowed;
+  }
+  button:focus-visible,
+  summary:focus-visible {
+    @apply outline-2 outline-rose-400;
+  }
+}
+.primary {
+  @apply w-full rounded-xl py-3.5 bg-[#ed183a] text-white font-semibold hover:bg-rose-700;
+}
