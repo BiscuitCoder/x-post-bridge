@@ -1,5 +1,8 @@
 # x-post-bridge · 从 X 到小红书和 B 站
 
+<img width="1573" height="980" alt="image" src="https://github.com/user-attachments/assets/4e8d09d1-ff6c-4257-89b0-816d177613df" />
+
+
 在 X（Twitter）选中一条推文，用 Chrome 侧栏把它整理成小红书笔记，或将视频投稿到 B 站。视频支持同时发布到两个平台。
 
 你可以自己写文案，也可以接入 AI 翻译或润色。首次使用建议选择 **「仅填入创作页」**，在平台上核对内容后手动提交。扩展使用浏览器中已登录的账号，不读取 Cookie。请只发布自己有权使用的素材。
