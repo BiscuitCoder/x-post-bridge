@@ -63,6 +63,19 @@ function selectedZone() {
 const seasonSelected = (biliSeason: string) =>
   find(".season-enter-text-name", biliSeason);
 let confirmedZone = "";
+let confirmedCover = "";
+function coverPreview() {
+  const slot = find(".cover-main .cover-slot");
+  if (!slot || find(".cover-main .cover-empty")) return "";
+  const img = find<HTMLImageElement>(
+    ".cover-main .cover-slot img[src]:not([alt=add])",
+  );
+  if (img?.complete && img.naturalWidth) return img.currentSrc;
+  const background = getComputedStyle(
+    slot.querySelector("[style*=background-image]") ?? slot,
+  ).backgroundImage;
+  return background.startsWith("url(") ? background : "";
+}
 const submit = () => find("button,.submit-add,[role=button]", "立即投稿");
 const posted = () => !!find("h1,h2,h3,.success-title,div,span", "投稿成功");
 function input(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -78,6 +91,7 @@ function upload(el: HTMLInputElement, file: File) {
   const dt = new DataTransfer();
   dt.items.add(file);
   el.files = dt.files;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 function hasTag(name: string) {
@@ -98,6 +112,7 @@ function valid(m: Post) {
         ? desc.value
         : (desc?.innerText ?? ""),
     ) === normalize(m.body) &&
+    (!confirmedCover || coverPreview() === confirmedCover) &&
     !!confirmedZone &&
     !!seasonSelected(m.bili.season) &&
     selectedZone() === confirmedZone &&
@@ -179,6 +194,73 @@ export async function fillBili(m: Post, video: File, cover?: File) {
       "合集「" + biliSeason + "」选中状态",
     );
   }
+  confirmedCover = "";
+  if (cover) {
+    // 等视频处理完再替换封面，避免系统推荐图在上传结束时覆盖选帧。
+    await wait(
+      () => /上传完成|上传成功|上传完毕/.test(document.body.innerText),
+      "视频上传完成",
+      300000,
+    );
+    const slot = await wait(
+      () => find(".cover-main .cover-slot"),
+      "投稿封面入口",
+    );
+    const previous = coverPreview();
+    slot.scrollIntoView({ block: "center" });
+    for (const type of ["mouseover", "mouseenter"])
+      slot.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+    await pause(250);
+    const entry =
+      find(".cover-main .cover-empty-pill") ??
+      [...slot.querySelectorAll<HTMLElement>("button,span,div")].find(
+        (e) =>
+          e.getClientRects().length &&
+          /^(更换|修改|编辑|添加)封面$/.test(e.innerText.trim()),
+      ) ??
+      slot;
+    entry.click();
+    const editor = await wait(() => find(".cover-editor"), "封面制作窗口");
+    const picker = await wait(
+      () =>
+        editor.querySelector<HTMLInputElement>(
+          ".cover-upload input[type=file],.upload-area ~ input[type=file],input[type=file][accept*=image]",
+        ),
+      "封面制作中的上传封面入口",
+    );
+    const file =
+      cover.type === "image/jpeg"
+        ? new File([cover], "cover.jpg", { type: cover.type })
+        : cover;
+    upload(picker, file);
+    // 上传后编辑器会重新绘制裁剪预览，完成按钮可能稍后才可用。
+    await pause(1200);
+    const done = await wait(
+      () => {
+        const button = find(
+          ".cover-editor .cover-editor-button .submit:not(.disabled):not([disabled]):not([aria-disabled=true])",
+          "完成",
+        );
+        return button &&
+          getComputedStyle(button).pointerEvents !== "none" &&
+          !find(".cover-editor [aria-busy=true],.cover-editor .loading")
+          ? button
+          : undefined;
+      },
+      "封面完成按钮",
+      20000,
+    );
+    done.click();
+    confirmedCover = await wait(
+      () => {
+        if (editor.getClientRects().length) return "";
+        const next = coverPreview();
+        return next !== previous ? next : "";
+      },
+      "投稿页封面更新",
+      30000,
+    );
+  }
   for (const name of m.topics) {
     for (let attempt = 0; attempt < 2 && !hasTag(name); attempt++) {
       const field = await wait(
@@ -213,39 +295,6 @@ export async function fillBili(m: Post, video: File, cover?: File) {
     }
     await wait(() => hasTag(name), "标签「" + name + "」", 3000);
   }
-  if (cover) {
-    const trigger =
-      find(".cover-main .cover-slot") ??
-      find("button,span,div", "更改封面") ??
-      find("button,span,div", "上传封面") ??
-      find(".cover-upload,.cover-v2-container .cover");
-    trigger?.click();
-    await pause(400);
-    find("span,div,button", "上传图片")?.click();
-    const photo = await wait(
-      () =>
-        document.querySelector<HTMLInputElement>(
-          "input[type=file][accept*=image],.cover-upload input[type=file],.cover-container input[type=file]",
-        ),
-      "封面上传入口",
-    );
-    upload(photo, cover);
-    await pause(1200);
-    const done =
-      find(
-        ".cover-editor-button .submit,.cover-container button,.cover-cropper button,[role=dialog] button,.bcc-dialog button",
-        "完成",
-      ) ?? find(".bcc-dialog button,[role=dialog] button", "确定");
-    done?.click();
-    await wait(
-      () =>
-        find(
-          ".cover-main .cover-slot img[src],.cover-main .cover-slot [style*=background-image],.cover-upload img[src],.cover-container img[src],.cover-v2-container img[src]",
-        ) &&
-        (!done || !done.getClientRects().length),
-      "视频封面",
-    );
-  }
   await wait(
     () =>
       seasonSelected(m.bili.season) &&
@@ -256,11 +305,12 @@ export async function fillBili(m: Post, video: File, cover?: File) {
   if (title()?.value !== m.title || source()?.value !== m.bili.source)
     throw Error("请核对标题与转载来源");
   if (m.fillOnly) return;
-  await wait(
-    () => /上传完成|上传成功|上传完毕/.test(document.body.innerText),
-    "视频上传完成",
-    300000,
-  );
+  if (!cover)
+    await wait(
+      () => /上传完成|上传成功|上传完毕/.test(document.body.innerText),
+      "视频上传完成",
+      300000,
+    );
   confirmedZone = m.bili.zone || (await wait(selectedZone, "B 站自动分区"));
   await wait(() => valid(m), "稿件内容、分区和投稿按钮");
 }

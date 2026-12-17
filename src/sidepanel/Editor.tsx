@@ -1,27 +1,176 @@
 import { biliZones, biliSeason } from "../types";
 import { useEffect, useRef, useState } from "react";
 import type { Tweet, Settings, Note } from "../types";
-import { draw, rewrite } from "../ai/provider";
-import { bestFrame, poster, photo, video } from "./media";
+import { draw, rewrite, styles, type Style } from "../ai/provider";
+import { poster, photo, video } from "./media";
 import { publish } from "./publish";
 
 const labels = { xhs: "小红书", bili: "B 站视频" };
 type Channel = keyof typeof labels;
-function Preview({ file }: { file: Blob }) {
+function useMediaUrl(file: Blob) {
   const [src, set] = useState("");
   useEffect(() => {
     const url = URL.createObjectURL(file);
     set(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
-  return file.type.startsWith("video/") ? (
-    <video controls src={src} className="w-full max-h-72 rounded-xl bg-black" />
-  ) : (
+  return src || undefined;
+}
+function Preview({ file }: { file: Blob }) {
+  const src = useMediaUrl(file);
+  return (
     <img
       src={src}
       alt="封面预览"
       className="w-full max-h-72 rounded-xl object-contain bg-zinc-50"
     />
+  );
+}
+type Frame = { image: Blob; time: number };
+function stamp(t: number) {
+  const cs = Math.floor(t * 100);
+  return (
+    [Math.floor(cs / 6000), Math.floor(cs / 100) % 60]
+      .map((n) => String(n).padStart(2, "0"))
+      .join(":") +
+    "." +
+    String(cs % 100).padStart(2, "0")
+  );
+}
+function FramePicker({
+  file,
+  onPick,
+  onPending,
+}: {
+  file: Blob;
+  onPick: (frame: Frame) => void;
+  onPending: (pending: boolean) => void;
+}) {
+  const src = useMediaUrl(file),
+    player = useRef<HTMLVideoElement>(null),
+    strip = useRef<HTMLCanvasElement>(null);
+  const [duration, setDuration] = useState(0),
+    [time, setTime] = useState(0),
+    request = useRef(0),
+    pending = useRef(false),
+    [error, setError] = useState("");
+  useEffect(() => {
+    if (!src || !duration) return;
+    // 独立解码缩略图，避免改变预览播放位置。
+    const sample = document.createElement("video"),
+      ctx = strip.current!.getContext("2d")!;
+    let i = 0;
+    sample.muted = true;
+    sample.onloadedmetadata = () => {
+      sample.currentTime = duration / 16;
+    };
+    sample.onseeked = () => {
+      const scale = Math.max(96 / sample.videoWidth, 104 / sample.videoHeight);
+      const w = 96 / scale,
+        h = 104 / scale;
+      ctx.drawImage(
+        sample,
+        (sample.videoWidth - w) / 2,
+        (sample.videoHeight - h) / 2,
+        w,
+        h,
+        i * 96,
+        0,
+        96,
+        104,
+      );
+      if (++i < 8) sample.currentTime = (duration * (i + 0.5)) / 8;
+    };
+    sample.src = src;
+    return () => {
+      sample.onseeked = sample.onloadedmetadata = null;
+      sample.removeAttribute("src");
+      sample.load();
+    };
+  }, [src, duration]);
+  function pick() {
+    const v = player.current!;
+    if (!pending.current || v.seeking || v.readyState < 2) return;
+    pending.current = false;
+    const id = request.current;
+    v.pause();
+    const time = v.currentTime,
+      canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1920 / Math.max(v.videoWidth, v.videoHeight));
+    canvas.width = Math.round(v.videoWidth * scale);
+    canvas.height = Math.round(v.videoHeight * scale);
+    canvas.getContext("2d")!.drawImage(v, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(
+      (image) => {
+        if (id !== request.current) return;
+        onPending(false);
+        if (image) onPick({ image, time });
+        else setError("截取失败，请换一帧重试");
+      },
+      "image/jpeg",
+      0.92,
+    );
+  }
+  return (
+    <section className="grid gap-2">
+      <div className="flex items-center justify-between">
+        <strong>视频封面</strong>
+        <span className="text-xs tabular-nums text-zinc-500">
+          {stamp(time)} / {stamp(duration)}
+        </span>
+      </div>
+      <video
+        ref={player}
+        controls
+        src={src}
+        className="w-full max-h-72 rounded-xl bg-black"
+        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+        onLoadedData={pick}
+        onSeeked={pick}
+        onCanPlay={pick}
+        onTimeUpdate={(e) => {
+          if (!e.currentTarget.seeking) setTime(e.currentTarget.currentTime);
+        }}
+        onError={() => {
+          pending.current = false;
+          onPending(false);
+          setError("无法解码视频，可使用平台默认封面");
+        }}
+      />
+      <div className="relative h-14 rounded-lg bg-zinc-200">
+        <canvas
+          ref={strip}
+          width="768"
+          height="104"
+          className="w-full h-full rounded-lg"
+        />
+        <input
+          type="range"
+          aria-label="封面时间轴"
+          aria-valuetext={stamp(time)}
+          min={0}
+          max={duration}
+          step="0.01"
+          value={time}
+          disabled={!duration}
+          className="absolute inset-0 h-full appearance-none cursor-ew-resize bg-transparent border-0 p-0 mt-0 focus-visible:ring-2 focus-visible:ring-rose-500 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-2 [&::-webkit-slider-thumb]:h-14 [&::-webkit-slider-thumb]:bg-rose-600 [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:rounded"
+          onChange={(e) => {
+            const v = player.current!;
+            v.pause();
+            const next = e.target.valueAsNumber;
+            setTime(next);
+            request.current++;
+            pending.current = true;
+            onPending(true);
+            setError("");
+            v.currentTime = next;
+            if (!v.seeking) pick();
+          }}
+        />
+      </div>
+      <p>拖动即设为封面，方向键微调</p>
+      {error && <p role="alert">{error}</p>}
+    </section>
   );
 }
 export function Editor({
@@ -39,6 +188,7 @@ export function Editor({
 }) {
   const api = settings.accounts[settings.provider],
     image = settings.accounts.封面;
+  const [style, setStyle] = useState<Style>("小红书");
   const [note, set] = useState<Note>({
     title: "",
     content: tweet.text,
@@ -50,24 +200,8 @@ export function Editor({
     [clip, setClip] = useState<Blob>(),
     [cover, replace] = useState<Blob | null>(null),
     [local, cache] = useState<Blob>();
-  const [frame, setFrame] = useState<Awaited<ReturnType<typeof bestFrame>>>();
-  const [useFrame, selectFrame] = useState(true);
-  useEffect(() => {
-    if (!clip || frame) return;
-    const c = new AbortController();
-    info("正在本地分析视频帧…");
-    bestFrame(clip, c.signal)
-      .then((f) => {
-        if (!c.signal.aborted) {
-          setFrame(f);
-          info("");
-        }
-      })
-      .catch(() => {
-        if (!c.signal.aborted) info("无法抽帧，使用平台默认封面");
-      });
-    return () => c.abort();
-  }, [clip]);
+  const [capturing, setCapturing] = useState(false);
+  const [frame, setFrame] = useState<Frame>();
   const [signed, sign] = useState(true),
     [message, tell] = useState(""),
     [mediaInfo, info] = useState(""),
@@ -105,7 +239,10 @@ export function Editor({
   function edit(change: Partial<Note>) {
     set((n) => ({ ...n, ...change }));
   }
-  async function generate(signal = AbortSignal.timeout(90000)) {
+  async function generate(
+    signal = AbortSignal.timeout(90000),
+    nextStyle = style,
+  ) {
     work(true);
     tell("正在生成文案…");
     try {
@@ -115,7 +252,14 @@ export function Editor({
         settings.prompt,
         signal,
         tweet.video,
+        nextStyle,
       );
+      if (nextStyle !== style) {
+        setStyle(nextStyle);
+        edit({ title: n.title, content: n.content });
+        tell("");
+        return;
+      }
       set(n);
       tag(n.tags.map((t) => "#" + t).join(" "));
       tell("");
@@ -141,6 +285,7 @@ export function Editor({
             images: string[];
             source: string;
             zone?: string;
+            style?: Style;
           }
         | undefined;
       mark({
@@ -152,6 +297,7 @@ export function Editor({
         saved.images.every((url) => tweet.images.includes(url))
       ) {
         setZone(saved.zone ?? "");
+        setStyle(saved.style ?? "小红书");
         set(saved.note);
         tag(saved.tags);
         sign(saved.signed);
@@ -167,9 +313,7 @@ export function Editor({
       if (tweet.video) {
         info("正在下载视频…");
         try {
-          const result = await video(tweet.url, c.signal, info);
-          setFrame(result.frame);
-          setClip(result.file);
+          setClip(await video(tweet.url, c.signal));
           info("");
         } catch (e) {
           info(String(e));
@@ -182,10 +326,18 @@ export function Editor({
     if (loaded && !working)
       void chrome.storage.session
         .set({
-          [draft]: { source: tweet.text, note, tags, signed, images, zone },
+          [draft]: {
+            source: tweet.text,
+            note,
+            tags,
+            signed,
+            images,
+            zone,
+            style,
+          },
         })
         .catch(() => tell("当前会话存储已满，请勿关闭侧栏"));
-  }, [loaded, working, note, tags, signed, images, zone]);
+  }, [loaded, working, note, tags, signed, images, zone, style]);
   useEffect(() => {
     if (!pure) return;
     cache(undefined);
@@ -244,9 +396,7 @@ export function Editor({
               }
               await publish(
                 files,
-                tweet.video
-                  ? (cover ?? (useFrame ? (frame?.image ?? null) : null))
-                  : null,
+                tweet.video ? (cover ?? frame?.image ?? null) : null,
                 note.title.trim(),
                 content,
                 topics,
@@ -274,6 +424,7 @@ export function Editor({
     }
   }
   const invalid =
+    capturing ||
     !targets.length ||
     !loaded ||
     working ||
@@ -308,6 +459,27 @@ export function Editor({
             <button className="rounded-xl bg-rose-50 py-3" onClick={configure}>
               设置文字模型，开启自动改写
             </button>
+          )}
+          {configured && tweet.text && (
+            <fieldset className="min-w-0">
+              <legend className="font-medium">文风</legend>
+              <div className="grid grid-cols-4 gap-1 mt-1.5">
+                {(Object.keys(styles) as Style[]).map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={style === name}
+                    className="rounded-lg border border-zinc-200 text-zinc-600 py-2 text-xs aria-pressed:border-rose-400 aria-pressed:bg-rose-50 aria-pressed:text-rose-700 aria-pressed:font-semibold"
+                    onClick={() => {
+                      if (name !== style) void generate(undefined, name);
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1">切换会按原推重写标题和正文</p>
+            </fieldset>
           )}
           <label>
             <span className="float-right text-xs text-zinc-500">
@@ -360,7 +532,16 @@ export function Editor({
             </summary>
             <div className="mt-3 break-words whitespace-pre-wrap">{body}</div>
           </details>
-          {clip && <Preview file={clip} />}
+          {clip && (
+            <FramePicker
+              file={clip}
+              onPending={setCapturing}
+              onPick={(f) => {
+                replace(null);
+                setFrame(f);
+              }}
+            />
+          )}
           {tweet.video && (
             <>
               <p>{mediaInfo}</p>
@@ -380,19 +561,16 @@ export function Editor({
             </>
           )}
           {tweet.video && images.length > 0 && <p>暂不支持图片与视频混发</p>}
-          {frame && !cover && (
-            <>
-              <label>
-                <input
-                  type="checkbox"
-                  className="accent-rose-600"
-                  checked={useFrame}
-                  onChange={(e) => selectFrame(e.target.checked)}
-                />{" "}
-                使用推荐帧作封面 · {frame.time.toFixed(1)} 秒
-              </label>
-              {useFrame && <Preview file={frame.image} />}
-            </>
+          {!capturing && frame && !cover && (
+            <div className="grid gap-2">
+              <div className="flex justify-between text-xs">
+                <span>已选封面 · {stamp(frame.time)}</span>
+                <button onClick={() => setFrame(undefined)}>
+                  使用平台默认封面
+                </button>
+              </div>
+              <Preview file={frame.image} />
+            </div>
           )}
           {cover ? (
             <Preview file={cover} />

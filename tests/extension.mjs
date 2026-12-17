@@ -25,7 +25,7 @@ test("加载 MV3，选取正文、配置模型、生成、上传和防重复提�
     executablePath:
       process.env.CHROMIUM_PATH ||
       (existsSync(fallback) ? fallback : undefined),
-    headless: true,
+    headless: process.env.HEADED !== "1",
     args: ["--disable-extensions-except=" + dir, "--load-extension=" + dir],
     viewport: { width: 360, height: 800 },
   });
@@ -54,6 +54,7 @@ test("加载 MV3，选取正文、配置模型、生成、上传和防重复提�
       if (url.pathname === "/models")
         return route.fulfill({ json: { data: [{ id: "mock-model" }] } });
       input = route.request().postDataJSON();
+      const science = input.messages[0].content.includes("采用科普文风");
       if (fail) return route.fulfill({ status: 401 });
       return route.fulfill({
         json: {
@@ -61,9 +62,9 @@ test("加载 MV3，选取正文、配置模型、生成、上传和防重复提�
             {
               message: {
                 content: JSON.stringify({
-                  title: "你好世界",
+                  title: science ? "为什么会这样" : "你好世界",
                   zone: "旅游出行",
-                  content: "第一段\n\n第二段",
+                  content: science ? "先看原理" : "第一段\n\n第二段",
                   coverTitle: "世界",
                   tags: ["人工智能", "分享", "风景"],
                 }),
@@ -82,7 +83,12 @@ test("加载 MV3，选取正文、配置模型、生成、上传和防重复提�
     <li class="bcc-option" hidden onclick="decl.value='内容为转载';document.querySelector('#source').hidden=false"><span>内容为转载</span> </li><input id="source" hidden placeholder="转载来源">
     <div class="season-enter" onclick="document.querySelector('.season-item-title').hidden=false"><span class="season-enter-text-name">其他</span></div>
     <p hidden class="season-item-title" onclick="document.querySelector('.season-enter-text-name').textContent=this.textContent">因吹斯听</p>
-    <div class="cover-container"><input type="file" accept="image/*" onchange="document.querySelector('img').src=window.URL.createObjectURL(this.files[0])"><img></div>
+    <input type=file accept="image/*" hidden>
+    <div class="cover-main"><div class="cover-slot" onmouseenter="this.querySelector('span').hidden=false"><span hidden onclick="editor.hidden=false">更换封面</span><img id="preview" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="></div></div>
+    <div hidden class="cover-editor" id="editor">封面制作
+      <div class="cover-upload">上传封面<input type=file onchange="if(this.files[0].name.endsWith('.jpg')){window.coverFile=this.files[0];setTimeout(()=>done.classList.remove('disabled'),1500)}"></div>
+      <div class="cover-editor-button"><div id="done" class="submit disabled" onclick="if(!this.classList.contains('disabled')){editor.hidden=true;setTimeout(()=>document.querySelector('#preview').src=window.URL.createObjectURL(window.coverFile),500)}">完成</div></div>
+    </div>
     <div class="select-controller">汽车</div><div class="drop-list-v2-item" onclick="document.querySelector('.select-controller').textContent=this.querySelector('p').textContent"><p class="item-cont-main">旅游出行</p> </div>
     <input hidden placeholder="添加标签"><input placeholder="按回车键Enter创建标签" onkeyup="if(event.key==='Enter' && this.value){if(!this.dataset.ready){this.dataset.ready='1';this.value='';return;}const tag=document.createElement('span');tag.className='label-item-v2-content';tag.textContent=this.value;this.after(tag);this.value=''}">
     <button onclick="this.innerText='投稿成功';document.body.insertAdjacentHTML('beforeend','<h2>投稿成功</h2>')">立即投稿</button></main>`,
@@ -91,7 +97,7 @@ test("加载 MV3，选取正文、配置模型、生成、上传和防重复提�
       return route.fulfill({
         contentType: "text/html; charset=utf-8",
         body: `<!DOCTYPE html><meta charset="utf-8"><button>上传图文</button><input type="file" accept="image/png,video/mp4" multiple onchange="for(const f of this.files){const div=document.createElement('div');div.className=f.type.startsWith('video')?'video-preview':'img-preview-item';div.innerText=f.size;document.body.append(div)}"><input placeholder="请输入标题"><div class="tiptap" contenteditable="true"></div><div class="cover-plugin-preview"><div class="cover-edit-entry" style="display:none" onclick="document.querySelector('.mojito-container').hidden=false">编辑封面</div></div>
- <div hidden class="mojito-container"><div class="cover-choose-container"><label class="upload-btn"><input type="file" onchange="window.uploaded=this.files[0].type"/></label></div><div class="bottom-content"><button onclick="if(window.uploaded==='image/jpeg')this.closest('.mojito-container').remove()">完成</button></div></div>
+ <div hidden class="mojito-container"><div class="cover-choose-container"><label class="upload-btn"><input type="file" onchange="window.coverFile=this.files[0];window.uploaded=this.files[0].type"/></label></div><div class="bottom-content"><button onclick="if(window.uploaded==='image/jpeg')this.closest('.mojito-container').remove()">完成</button></div></div>
  <button id="topicBtn">话题</button><div class="items"></div>
  <script>
  const body=document.querySelector('.tiptap'),items=document.querySelector('.items')
@@ -166,8 +172,12 @@ test("加载 MV3，选取正文、配置模型、生成、上传和防重复提�
   assert.equal(input.model, "mock-model");
   assert.equal(await panel.getByText("B 站视频").count(), 0);
   assert.equal(
-    await panel.evaluate(() => document.documentElement.scrollWidth),
-    360,
+    await panel.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    ),
+    0,
   );
   fail = true;
   await panel.getByText("重新生成").click();
@@ -265,14 +275,6 @@ test("加载 MV3，选取正文、配置模型、生成、上传和防重复提�
     path,
   ]);
   const sample = readFileSync(path).toString("base64");
-  execFileSync("python3", [
-    "-c",
-    `from native.host import recommend
-import sys,base64
-f=recommend(sys.argv[1])
-assert f["time"]>0.3 and base64.b64decode(f["jpeg"]).startswith(bytes([255,216]))`,
-    path,
-  ]);
   unlinkSync(path);
   rmdirSync(folder);
   await panel.evaluate((sample) => {
@@ -299,19 +301,50 @@ assert f["time"]>0.3 and base64.b64decode(f["jpeg"]).startswith(bytes([255,216])
   }, sample);
   await choose(44, '<div data-testid="videoPlayer"></div>');
   await panel.locator("video").waitFor();
-  await panel
-    .getByText(/使用推荐帧作封面/)
-    .waitFor()
-    .catch(async (e) => {
-      console.log(
-        await panel.locator("body").innerText(),
-        await panel
-          .locator("video")
-          .evaluate((v) => [v.duration, v.error?.message]),
-      );
-      throw e;
-    });
+  const slider = panel.getByRole("slider", { name: "封面时间轴" });
+  assert.equal(
+    await panel.getByRole("button", { name: "设为封面" }).count(),
+    0,
+  );
+  await slider.waitFor();
+  await panel.waitForFunction(
+    () =>
+      document
+        .querySelector("canvas")
+        .getContext("2d")
+        .getImageData(740, 20, 1, 1).data[3] === 255,
+  );
+  assert.equal(await panel.getByText(/已选封面/).count(), 0);
+  await slider.fill("0.50");
+  await panel.getByText("使用平台默认封面").click();
+  await slider.fill("1.20");
+  await slider.press("ArrowRight");
+  await panel.getByText(/已选封面 · 00:01.21/).waitFor({ timeout: 3000 });
+  const selectedBytes = await panel
+    .getByAltText("封面预览")
+    .evaluate(async (e) =>
+      Array.from(new Uint8Array(await (await fetch(e.src)).arrayBuffer())),
+    );
   const titleField = panel.getByPlaceholder("输入笔记标题");
+  const style = panel.getByRole("group", { name: "文风" });
+  await style.getByRole("button", { name: "科普" }).click();
+  await panel.waitForFunction(
+    () =>
+      document.querySelector('input[placeholder="输入笔记标题"]').value ===
+      "为什么会这样",
+  );
+  assert.equal(
+    await panel.locator("textarea").first().inputValue(),
+    "先看原理",
+  );
+  assert.equal(input.messages[1].content, "hello🌍");
+  await panel.getByText(/已选封面 · 00:01.21/).waitFor();
+  assert.equal(await style.locator("[aria-pressed=true]").innerText(), "科普");
+  if (process.env.HEADED)
+    await panel.screenshot({
+      path: "/private/tmp/xshare-style.png",
+      fullPage: true,
+    });
   await titleField.fill("手改视频标题");
   const red = panel.getByRole("checkbox", { name: "小红书" });
   const bili = panel.getByRole("checkbox", { name: "B 站视频" });
@@ -352,7 +385,21 @@ assert f["time"]>0.3 and base64.b64decode(f["jpeg"]).startswith(bytes([255,216])
   assert.equal(await bp.locator(".select-controller").innerText(), "旅游出行");
   assert.equal(await bp.locator(".season-enter").innerText(), "因吹斯听");
   assert.equal(await bp.locator("button").innerText(), "立即投稿");
-  assert.equal(await bp.locator("img").evaluate((e) => e.naturalWidth), 160);
+  assert.equal(
+    await bp.locator("#preview").evaluate((e) => e.naturalWidth),
+    160,
+  );
+  assert.deepEqual(
+    await bp
+      .locator("#preview")
+      .evaluate(async (e) =>
+        Array.from(
+          new Uint8Array(await (await fetch(e.currentSrc)).arrayBuffer()),
+        ),
+      ),
+    selectedBytes,
+  );
+  assert.equal(await bp.locator(".cover-editor").isVisible(), false);
   await red.check();
   const existing = browser.pages();
   await panel.getByText("同时发布到两个平台").click();
@@ -361,6 +408,10 @@ assert f["time"]>0.3 and base64.b64decode(f["jpeg"]).startswith(bytes([255,216])
   const pages = browser.pages().filter((p) => !existing.includes(p));
   assert.equal(pages.length, 2);
   for (const page of pages) {
+    const uploaded = await page.evaluate(async () =>
+      Array.from(new Uint8Array(await window.coverFile.arrayBuffer())),
+    );
+    assert.deepEqual(uploaded, selectedBytes);
     assert.equal(
       await page.locator("input[placeholder*=标题]").inputValue(),
       "手改视频标题",
